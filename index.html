@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About Yourself Style</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23070a11'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%23ffcf75'/%3E%3Cpath d='M13 32c7-9 31-9 38 0' stroke='%23f4f7fb' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body data-screen="landing">
+    <div class="app-shell">
+        <section class="screen landing-screen" aria-label="主页">
+            <canvas id="solarCanvas" class="solar-canvas" aria-hidden="true"></canvas>
+
+            <div class="landing-content">
+                <button id="startButton" class="acrylic-button" type="button">START</button>
+                <p class="landing-subtitle">about yourself style</p>
+            </div>
+        </section>
+
+        <section class="screen dashboard-screen" aria-label="磁贴目录">
+            <div class="dashboard-backdrop" aria-hidden="true">
+                <span class="geo geo-ring"></span>
+                <span class="geo geo-line"></span>
+                <span class="geo geo-line geo-line-b"></span>
+                <span class="geo geo-dot"></span>
+                <span class="geo geo-square"></span>
+            </div>
+
+            <div class="dashboard-shell">
+                <header class="dashboard-header">
+                    <div>
+                        <p class="panel-kicker">curated modules</p>
+                        <h2 class="panel-title">What would you like to make</h2>
+                    </div>
+                    <button id="backToLanding" class="ghost-button" type="button">返回主页</button>
+                </header>
+
+                <div class="tile-grid">
+                    <button class="tile tile-primary" id="openLoveLab" type="button">
+                        <span class="tile-label">01</span>
+                        <strong>爱心 DIY</strong>
+                        <p>图形、轨迹、标签颜色透明度与内容编辑</p>
+                    </button>
+
+                    <article class="tile tile-muted" aria-disabled="true">
+                        <span class="tile-label">02</span>
+                        <strong>星轨留言</strong>
+                        <p>后续扩展</p>
+                    </article>
+
+                    <article class="tile tile-muted" aria-disabled="true">
+                        <span class="tile-label">03</span>
+                        <strong>氛围拼贴</strong>
+                        <p>后续扩展</p>
+                    </article>
+
+                    <article class="tile tile-wide tile-muted" aria-disabled="true">
+                        <span class="tile-label">04</span>
+                        <strong>Visual Archive</strong>
+                        <p>后续扩展</p>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <section class="screen editor-screen" aria-label="DIY 编辑器">
+            <div class="editor-shell">
+                <header class="editor-header">
+                    <div>
+                        <p class="panel-kicker">shape editor</p>
+                        <h2 class="panel-title">图形 DIY</h2>
+                    </div>
+                    <div class="header-actions">
+                        <button id="backToDashboard" class="ghost-button" type="button">返回目录</button>
+                        <button id="downloadHtml" class="ghost-button" type="button">下载 HTML</button>
+                        <button id="saveArtwork" class="solid-button" type="button">保存 PNG</button>
+                    </div>
+                </header>
+
+                <div class="editor-layout">
+                    <aside class="control-panel">
+                        <section class="control-card">
+                            <h3>图形预设</h3>
+                            <div id="shapeOptions" class="choice-grid"></div>
+                        </section>
+
+                        <section class="control-card">
+                            <h3>动画轨迹</h3>
+                            <div id="motionOptions" class="choice-grid"></div>
+                        </section>
+
+                        <section class="control-card">
+                            <h3>颜色风格</h3>
+                            <div id="colorModeOptions" class="choice-grid"></div>
+                        </section>
+
+                        <section class="control-card">
+                            <h3>动态参数</h3>
+                            <label class="range-row" for="densityRange">
+                                <span>标签数量</span>
+                                <strong id="densityValue"></strong>
+                            </label>
+                            <input id="densityRange" type="range" min="18" max="120" step="1">
+
+                            <label class="range-row" for="patternScaleRange">
+                                <span>图案放大</span>
+                                <strong id="patternScaleValue"></strong>
+                            </label>
+                            <input id="patternScaleRange" type="range" min="0.5" max="8.8" step="0.01">
+
+                            <label class="range-row" for="tagScaleRange">
+                                <span>标签尺寸</span>
+                                <strong id="tagScaleValue"></strong>
+                            </label>
+                            <input id="tagScaleRange" type="range" min="0.28" max="5.8" step="0.01">
+
+                            <label class="range-row" for="speedRange">
+                                <span>动画速度</span>
+                                <strong id="speedValue"></strong>
+                            </label>
+                            <input id="speedRange" type="range" min="0.2" max="1.8" step="0.01">
+                        </section>
+
+                        <section class="control-card">
+                            <h3>标签库</h3>
+                            <div class="library-source-row">
+                                <button id="openTagBuilder" class="preset-pill diy-launch" type="button">DIY</button>
+                                <div id="presetTextList" class="preset-list"></div>
+                            </div>
+
+                            <div id="tagBuilderPanel" class="tag-builder-panel is-hidden">
+                                <div class="builder-preview-box">
+                                    <span class="field-label">标签预览</span>
+                                    <div class="builder-preview-stage">
+                                        <canvas id="tagPreviewCanvas" class="tag-preview-canvas" width="360" height="120" aria-label="标签预览"></canvas>
+                                    </div>
+                                </div>
+
+                                <label class="field-label" for="customTextInput">文字内容</label>
+                                <input id="customTextInput" class="text-input" type="text" maxlength="18" placeholder="输入想加入的标签文字">
+
+                                <div class="builder-shape-row">
+                                    <div>
+                                        <label class="field-label">标签形状</label>
+                                        <div id="tagShapeOptions" class="choice-grid compact-choice-grid"></div>
+                                    </div>
+                                </div>
+
+                                <div id="tagRadiusGroup" class="tag-radius-group">
+                                    <label class="range-row compact-range" for="tagRadiusRange">
+                                        <span>圆角</span>
+                                        <strong id="tagRadiusValue"></strong>
+                                    </label>
+                                    <input id="tagRadiusRange" type="range" min="0" max="1" step="0.01" value="0.5">
+                                </div>
+
+                                <label class="range-row compact-range" for="tagSizeRange">
+                                    <span>当前标签尺寸</span>
+                                    <strong id="tagSizeValue"></strong>
+                                </label>
+                                <input id="tagSizeRange" type="range" min="0.4" max="3.6" step="0.01" value="1">
+
+                                <div class="builder-inline-row">
+                                    <div class="builder-color-wrap">
+                                        <label class="field-label compact" for="customColorInput">颜色</label>
+                                        <input id="customColorInput" class="color-input color-input-round" type="color" value="#ff6f91">
+                                    </div>
+                                    <div class="builder-opacity-wrap">
+                                        <label class="range-row compact-range" for="customOpacityRange">
+                                            <span>透明度</span>
+                                            <strong id="customOpacityValue"></strong>
+                                        </label>
+                                        <input id="customOpacityRange" type="range" min="0.2" max="1" step="0.01" value="0.85">
+                                    </div>
+                                </div>
+
+                                <button id="addCustomTag" class="solid-button full-width" type="button">加入标签库</button>
+                            </div>
+
+                            <div class="tag-action-row">
+                                <button id="undoTag" class="ghost-button mini-button" type="button">撤回添加</button>
+                                <button id="clearTags" class="ghost-button mini-button" type="button">清空标签</button>
+                            </div>
+
+                            <div id="tagEditorList" class="tag-library-grid"></div>
+                        </section>
+                    </aside>
+
+                    <main class="preview-panel">
+                        <div id="previewFrame" class="preview-frame">
+                            <canvas id="artCanvas" width="960" height="640" aria-label="DIY 作品预览"></canvas>
+                            <div class="preview-overlay">
+                                <span>LIVE</span>
+                                <span>PNG</span>
+                                <span id="zoomValue">ZOOM 100%</span>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
