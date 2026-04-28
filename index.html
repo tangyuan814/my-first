@@ -14,6 +14,19 @@
 
             <div class="landing-content">
                 <button id="startButton" class="acrylic-button" type="button">START</button>
+                <div class="landing-switch-wrap">
+                    <div class="landing-style-toggle">
+                        <label class="glass-switch" for="planetStyleToggle">
+                            <input id="planetStyleToggle" type="checkbox" aria-label="切换星球风格">
+                            <span class="glass-switch-track">
+                                <span class="glass-switch-text glass-switch-text-off">OFF</span>
+                                <span class="glass-switch-text glass-switch-text-on">ON</span>
+                                <span class="glass-switch-thumb"></span>
+                            </span>
+                        </label>
+                    </div>
+                    <p id="planetStyleLabel" class="landing-toggle-caption">FACETED POLY</p>
+                </div>
                 <p class="landing-subtitle">about yourself style</p>
             </div>
         </section>
@@ -194,6 +207,11 @@
                                 <span>LIVE</span>
                                 <span>PNG</span>
                                 <span id="zoomValue">ZOOM 100%</span>
+                            </div>
+                            <div class="preview-tools">
+                                <button id="zoomOutPreview" class="preview-tool-button" type="button" aria-label="缩小预览">-</button>
+                                <button id="resetZoomPreview" class="preview-tool-button preview-tool-button-wide" type="button" aria-label="重置预览">FIT</button>
+                                <button id="zoomInPreview" class="preview-tool-button" type="button" aria-label="放大预览">+</button>
                             </div>
                         </div>
                     </main>

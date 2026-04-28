@@ -49,6 +49,17 @@ const tagShapeOptions = [
     { id: "star", label: "五角星" }
 ];
 
+const solarRenderModeKey = "about-yourself-solar-render-mode";
+
+function readSolarRenderMode() {
+    try {
+        const saved = window.localStorage.getItem(solarRenderModeKey);
+        return saved === "curved" ? "curved" : "faceted";
+    } catch (error) {
+        return "faceted";
+    }
+}
+
 let nextTagId = 1;
 
 function createTag(text = "", color = basePalette[0], opacity = 0.86, shape = "roundedRect", radius = 0.5, labelScale = 1) {
@@ -87,7 +98,8 @@ const solarState = {
     baseAxisRotation: 0,
     dragAxisRotation: 0,
     dragging: false,
-    lastX: 0
+    lastX: 0,
+    renderMode: readSolarRenderMode()
 };
 
 const starfield = Array.from({ length: 340 }, (_, index) => ({
@@ -98,11 +110,15 @@ const starfield = Array.from({ length: 340 }, (_, index) => ({
     phase: index * 0.61
 }));
 
+const sphereMeshCache = new Map();
+
 const solarCanvas = document.getElementById("solarCanvas");
 const solarContext = solarCanvas.getContext("2d");
 const artCanvas = document.getElementById("artCanvas");
 const artContext = artCanvas.getContext("2d");
 const startButton = document.getElementById("startButton");
+const planetStyleToggle = document.getElementById("planetStyleToggle");
+const planetStyleLabel = document.getElementById("planetStyleLabel");
 const backToLanding = document.getElementById("backToLanding");
 const openLoveLab = document.getElementById("openLoveLab");
 const backToDashboard = document.getElementById("backToDashboard");
@@ -113,6 +129,9 @@ const clearTags = document.getElementById("clearTags");
 const openTagBuilder = document.getElementById("openTagBuilder");
 const tagBuilderPanel = document.getElementById("tagBuilderPanel");
 const previewFrame = document.getElementById("previewFrame");
+const zoomOutPreview = document.getElementById("zoomOutPreview");
+const resetZoomPreview = document.getElementById("resetZoomPreview");
+const zoomInPreview = document.getElementById("zoomInPreview");
 const shapeOptionsHost = document.getElementById("shapeOptions");
 const motionOptionsHost = document.getElementById("motionOptions");
 const colorModeOptionsHost = document.getElementById("colorModeOptions");
@@ -144,6 +163,18 @@ const tagRadiusGroup = document.getElementById("tagRadiusGroup");
 let animationStart = performance.now();
 let draftTag = createTag("", "#ff6f91", 0.85, "roundedRect", 0.5, 1);
 const screenNames = ["landing", "dashboard", "editor"];
+let previewFeedbackTimer = null;
+const touchTagDrag = {
+    pointerId: null,
+    source: null,
+    payload: null,
+    ghost: null,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    offsetX: 0,
+    offsetY: 0
+};
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -151,6 +182,49 @@ function clamp(value, min, max) {
 
 function normalizeScreen(screen) {
     return screenNames.includes(screen) ? screen : "landing";
+}
+
+function getSolarPalette() {
+    if (solarState.renderMode === "faceted") {
+        return {
+            background: "#f5f4ef",
+            hazeCore: "rgba(0,0,0,0.065)",
+            hazeMid: "rgba(0,0,0,0.018)",
+            hazeEdge: "rgba(0,0,0,0)",
+            lineRgb: "10,12,18",
+            shadowRgb: "10,12,18",
+            starRgb: "10,12,18",
+            sunGlowCore: "rgba(0,0,0,0.09)",
+            sunGlowEdge: "rgba(0,0,0,0)"
+        };
+    }
+
+    return {
+        background: "#020406",
+        hazeCore: "rgba(255,255,255,0.085)",
+        hazeMid: "rgba(255,255,255,0.025)",
+        hazeEdge: "rgba(255,255,255,0)",
+        lineRgb: "255,255,255",
+        shadowRgb: "255,255,255",
+        starRgb: "255,255,255",
+        sunGlowCore: "rgba(255,255,255,0.12)",
+        sunGlowEdge: "rgba(255,255,255,0)"
+    };
+}
+
+function setSolarRenderMode(mode) {
+    solarState.renderMode = mode === "curved" ? "curved" : "faceted";
+    if (planetStyleToggle) {
+        planetStyleToggle.checked = solarState.renderMode === "faceted";
+    }
+    if (planetStyleLabel) {
+        planetStyleLabel.textContent = solarState.renderMode === "faceted" ? "FACETED POLY" : "CURVED WIREFRAME";
+    }
+    document.body.dataset.planetStyle = solarState.renderMode;
+    try {
+        window.localStorage.setItem(solarRenderModeKey, solarState.renderMode);
+    } catch (error) {
+    }
 }
 
 function refreshEditorCollections() {
@@ -185,6 +259,10 @@ function setScreen(nextScreen, pushHistory = true) {
     const previousScreen = state.screen;
     state.screen = screen;
     document.body.dataset.screen = screen;
+
+    if (window.matchMedia("(max-width: 1200px)").matches && previousScreen !== screen) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
 
     if (!pushHistory) {
         return;
@@ -335,6 +413,192 @@ function clearPreviewTags() {
     state.activeTagIds = [];
 }
 
+function adjustPreviewZoom(delta, absoluteValue = null) {
+    state.previewZoom = absoluteValue === null
+        ? clamp(state.previewZoom + delta, 0.08, 36)
+        : clamp(absoluteValue, 0.08, 36);
+    syncRangeLabels();
+}
+
+function pulsePreviewFrame() {
+    previewFrame.classList.remove("drop-feedback");
+    if (previewFeedbackTimer) {
+        window.clearTimeout(previewFeedbackTimer);
+    }
+    void previewFrame.offsetWidth;
+    previewFrame.classList.add("drop-feedback");
+    previewFeedbackTimer = window.setTimeout(() => {
+        previewFrame.classList.remove("drop-feedback");
+    }, 420);
+}
+
+function applyPreviewPayload(payload, options = {}) {
+    const { scrollPreview = false } = options;
+    if (!payload) {
+        return null;
+    }
+
+    let tag = null;
+
+    if (payload.source === "library") {
+        tag = addTagToPreview(payload.tagId);
+        if (tag) {
+            setEditorTarget("library", tag.id);
+        }
+    } else if (payload.source === "preset") {
+        const preset = getPresetById(payload.presetId);
+        if (!preset) {
+            return null;
+        }
+        tag = addTagToLibrary(preset, {
+            returnDuplicate: true,
+            selectDuplicate: true
+        });
+        if (tag) {
+            addTagToPreview(tag.id);
+            setEditorTarget("library", tag.id);
+        }
+    }
+
+    if (!tag) {
+        return null;
+    }
+
+    pulsePreviewFrame();
+    if (scrollPreview) {
+        previewFrame.scrollIntoView({
+            behavior: "smooth",
+            block: "start"
+        });
+    }
+    return tag;
+}
+
+function isPointInsideElement(element, clientX, clientY) {
+    const bounds = element.getBoundingClientRect();
+    return clientX >= bounds.left
+        && clientX <= bounds.right
+        && clientY >= bounds.top
+        && clientY <= bounds.bottom;
+}
+
+function createTouchDragGhost(sourceElement) {
+    const ghost = document.createElement("div");
+    ghost.className = "touch-drag-ghost";
+
+    const swatchNode = sourceElement.querySelector(".tag-swatch");
+    if (swatchNode) {
+        const swatch = document.createElement("span");
+        swatch.className = "touch-drag-ghost-swatch";
+        swatch.style.background = swatchNode.style.background;
+        ghost.appendChild(swatch);
+    }
+
+    const label = document.createElement("span");
+    label.textContent = sourceElement.querySelector(".tag-row-title")?.textContent || sourceElement.textContent.trim();
+    ghost.appendChild(label);
+
+    document.body.appendChild(ghost);
+    return ghost;
+}
+
+function updateTouchDragGhostPosition(clientX, clientY) {
+    if (!touchTagDrag.ghost) {
+        return;
+    }
+    touchTagDrag.ghost.style.transform = `translate(${clientX - touchTagDrag.offsetX}px, ${clientY - touchTagDrag.offsetY}px)`;
+}
+
+function resetTouchTagDrag() {
+    previewFrame.classList.remove("drag-over");
+    touchTagDrag.source?.classList.remove("touch-drag-source");
+    if (touchTagDrag.ghost) {
+        touchTagDrag.ghost.remove();
+    }
+    touchTagDrag.pointerId = null;
+    touchTagDrag.source = null;
+    touchTagDrag.payload = null;
+    touchTagDrag.ghost = null;
+    touchTagDrag.dragging = false;
+    touchTagDrag.startX = 0;
+    touchTagDrag.startY = 0;
+    touchTagDrag.offsetX = 0;
+    touchTagDrag.offsetY = 0;
+}
+
+function shouldSkipClickAfterTouchDrag(element) {
+    if (element.dataset.dragJustCompleted !== "true") {
+        return false;
+    }
+    element.dataset.dragJustCompleted = "";
+    return true;
+}
+
+function attachTouchDragSource(element, payloadFactory) {
+    const finishDrag = (event) => {
+        if (touchTagDrag.pointerId !== event.pointerId) {
+            return;
+        }
+
+        if (touchTagDrag.dragging) {
+            event.preventDefault();
+            element.dataset.dragJustCompleted = "true";
+            window.setTimeout(() => {
+                element.dataset.dragJustCompleted = "";
+            }, 0);
+
+            if (isPointInsideElement(previewFrame, event.clientX, event.clientY)) {
+                applyPreviewPayload(touchTagDrag.payload);
+            }
+        }
+
+        if (element.hasPointerCapture?.(event.pointerId)) {
+            element.releasePointerCapture(event.pointerId);
+        }
+        resetTouchTagDrag();
+    };
+
+    element.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse" || event.button !== 0) {
+            return;
+        }
+
+        touchTagDrag.pointerId = event.pointerId;
+        touchTagDrag.source = element;
+        touchTagDrag.payload = payloadFactory();
+        touchTagDrag.startX = event.clientX;
+        touchTagDrag.startY = event.clientY;
+        touchTagDrag.offsetX = 42;
+        touchTagDrag.offsetY = 36;
+        touchTagDrag.dragging = false;
+        element.setPointerCapture?.(event.pointerId);
+    });
+
+    element.addEventListener("pointermove", (event) => {
+        if (touchTagDrag.pointerId !== event.pointerId) {
+            return;
+        }
+
+        const distance = Math.hypot(event.clientX - touchTagDrag.startX, event.clientY - touchTagDrag.startY);
+        if (!touchTagDrag.dragging && distance < 12) {
+            return;
+        }
+
+        if (!touchTagDrag.dragging) {
+            touchTagDrag.dragging = true;
+            touchTagDrag.ghost = createTouchDragGhost(element);
+            element.classList.add("touch-drag-source");
+        }
+
+        event.preventDefault();
+        updateTouchDragGhostPosition(event.clientX, event.clientY);
+        previewFrame.classList.toggle("drag-over", isPointInsideElement(previewFrame, event.clientX, event.clientY));
+    });
+
+    element.addEventListener("pointerup", finishDrag);
+    element.addEventListener("pointercancel", finishDrag);
+}
+
 function hslToHex(hue, saturation, lightness) {
     const s = saturation / 100;
     const l = lightness / 100;
@@ -439,6 +703,9 @@ function createPresetPills() {
         button.textContent = getTagLabel(tag);
         button.draggable = true;
         button.addEventListener("click", () => {
+            if (shouldSkipClickAfterTouchDrag(button)) {
+                return;
+            }
             setEditorTarget("preset", tag.id);
         });
         button.addEventListener("dragstart", (event) => {
@@ -448,6 +715,10 @@ function createPresetPills() {
                 presetId: tag.id
             }));
         });
+        attachTouchDragSource(button, () => ({
+            source: "preset",
+            presetId: tag.id
+        }));
         presetTextList.appendChild(button);
     });
 }
@@ -461,6 +732,9 @@ function renderTagEditor() {
         row.dataset.tagId = String(tag.id);
         row.draggable = true;
         row.addEventListener("click", () => {
+            if (shouldSkipClickAfterTouchDrag(row)) {
+                return;
+            }
             setEditorTarget("library", tag.id);
         });
         row.addEventListener("dragstart", (event) => {
@@ -470,6 +744,10 @@ function renderTagEditor() {
                 tagId: tag.id
             }));
         });
+        attachTouchDragSource(row, () => ({
+            source: "library",
+            tagId: tag.id
+        }));
 
         const swatch = document.createElement("span");
         swatch.className = "tag-swatch";
@@ -665,6 +943,9 @@ function applyEditorStyle(field, value) {
 
 function bindNavigation() {
     startButton.addEventListener("click", () => setScreen("dashboard"));
+    planetStyleToggle.addEventListener("change", (event) => {
+        setSolarRenderMode(event.target.checked ? "faceted" : "curved");
+    });
     backToLanding.addEventListener("click", () => setScreen("landing"));
     openLoveLab.addEventListener("click", () => setScreen("editor"));
     backToDashboard.addEventListener("click", () => setScreen("dashboard"));
@@ -1133,16 +1414,118 @@ function transformWorldPoint(point) {
     return rotateZ(tilted, -0.42);
 }
 
-function projectWorldPoint(point, centerX, centerY, scale, axisRotation) {
-    const rotated = rotateY(point, axisRotation);
-    const perspective = scale * 3.5;
-    const depth = perspective / (perspective - rotated.z);
+function normalizePoint(point) {
+    const length = Math.hypot(point.x, point.y, point.z) || 1;
     return {
-        x: centerX + rotated.x * depth,
-        y: centerY + rotated.y * depth,
-        depth,
-        z: rotated.z
+        x: point.x / length,
+        y: point.y / length,
+        z: point.z / length
     };
+}
+
+function subtractPoint(left, right) {
+    return {
+        x: left.x - right.x,
+        y: left.y - right.y,
+        z: left.z - right.z
+    };
+}
+
+function dotPoint(left, right) {
+    return (left.x * right.x) + (left.y * right.y) + (left.z * right.z);
+}
+
+function crossPoint(left, right) {
+    return {
+        x: (left.y * right.z) - (left.z * right.y),
+        y: (left.z * right.x) - (left.x * right.z),
+        z: (left.x * right.y) - (left.y * right.x)
+    };
+}
+
+function midpointPoint(left, right) {
+    return normalizePoint({
+        x: (left.x + right.x) * 0.5,
+        y: (left.y + right.y) * 0.5,
+        z: (left.z + right.z) * 0.5
+    });
+}
+
+function projectViewPoint(point, centerX, centerY, scale) {
+    const perspective = scale * 3.5;
+    const depth = perspective / (perspective - point.z);
+    return {
+        x: centerX + point.x * depth,
+        y: centerY + point.y * depth,
+        depth,
+        z: point.z
+    };
+}
+
+function projectWorldPoint(point, centerX, centerY, scale, axisRotation) {
+    return projectViewPoint(rotateY(point, axisRotation), centerX, centerY, scale);
+}
+
+function getFacetSphereMesh(detail = 2) {
+    if (sphereMeshCache.has(detail)) {
+        return sphereMeshCache.get(detail);
+    }
+
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const vertices = [
+        { x: -1, y: phi, z: 0 },
+        { x: 1, y: phi, z: 0 },
+        { x: -1, y: -phi, z: 0 },
+        { x: 1, y: -phi, z: 0 },
+        { x: 0, y: -1, z: phi },
+        { x: 0, y: 1, z: phi },
+        { x: 0, y: -1, z: -phi },
+        { x: 0, y: 1, z: -phi },
+        { x: phi, y: 0, z: -1 },
+        { x: phi, y: 0, z: 1 },
+        { x: -phi, y: 0, z: -1 },
+        { x: -phi, y: 0, z: 1 }
+    ].map(normalizePoint);
+
+    let faces = [
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
+    ];
+
+    for (let level = 0; level < detail; level += 1) {
+        const midpointCache = new Map();
+        const nextFaces = [];
+
+        const getMidpointIndex = (leftIndex, rightIndex) => {
+            const key = leftIndex < rightIndex ? `${leftIndex}:${rightIndex}` : `${rightIndex}:${leftIndex}`;
+            if (midpointCache.has(key)) {
+                return midpointCache.get(key);
+            }
+            const midpoint = midpointPoint(vertices[leftIndex], vertices[rightIndex]);
+            const midpointIndex = vertices.push(midpoint) - 1;
+            midpointCache.set(key, midpointIndex);
+            return midpointIndex;
+        };
+
+        faces.forEach(([a, b, c]) => {
+            const ab = getMidpointIndex(a, b);
+            const bc = getMidpointIndex(b, c);
+            const ca = getMidpointIndex(c, a);
+
+            nextFaces.push([a, ab, ca]);
+            nextFaces.push([b, bc, ab]);
+            nextFaces.push([c, ca, bc]);
+            nextFaces.push([ab, bc, ca]);
+        });
+
+        faces = nextFaces;
+    }
+
+    const mesh = { vertices, faces };
+    sphereMeshCache.set(detail, mesh);
+    return mesh;
 }
 
 function drawProjectedPath(points, lineWidth, alpha) {
@@ -1150,14 +1533,16 @@ function drawProjectedPath(points, lineWidth, alpha) {
         return;
     }
 
+    const palette = getSolarPalette();
+
     solarContext.beginPath();
     solarContext.moveTo(points[0].x, points[0].y);
     for (let index = 1; index < points.length; index += 1) {
         solarContext.lineTo(points[index].x, points[index].y);
     }
-    solarContext.strokeStyle = `rgba(255,255,255,${alpha})`;
+    solarContext.strokeStyle = `rgba(${palette.lineRgb},${alpha})`;
     solarContext.lineWidth = lineWidth;
-    solarContext.shadowColor = `rgba(255,255,255,${Math.min(alpha * 0.7, 0.22)})`;
+    solarContext.shadowColor = `rgba(${palette.shadowRgb},${Math.min(alpha * 0.7, 0.22)})`;
     solarContext.shadowBlur = 12;
     solarContext.stroke();
     solarContext.shadowBlur = 0;
@@ -1177,7 +1562,7 @@ function drawOrbitRing(orbitRadius, centerX, centerY, scale, axisRotation) {
     drawProjectedPath(points, 1, 0.12);
 }
 
-function drawWireSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha = 0.34) {
+function drawCurvedSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha = 0.34) {
     const meridians = 10;
     const parallels = 7;
     const lines = [];
@@ -1247,6 +1632,128 @@ function drawWireSphere(centerWorld, radius, spin, centerX, centerY, scale, axis
     });
 }
 
+function drawFacetSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha = 0.34) {
+    const detail = radius >= scale * 0.11 ? 2 : 1;
+    const mesh = getFacetSphereMesh(detail);
+    const sphereCenterView = rotateY(transformWorldPoint(centerWorld), axisRotation);
+    const triangles = [];
+    const palette = getSolarPalette();
+    const rotateLocalPoint = (vertex) => {
+        let point = {
+            x: vertex.x * radius,
+            y: vertex.y * radius,
+            z: vertex.z * radius
+        };
+        point = rotateY(point, spin);
+        return rotateX(point, spin * 0.38);
+    };
+
+    mesh.faces.forEach(([aIndex, bIndex, cIndex]) => {
+        const localA = rotateLocalPoint(mesh.vertices[aIndex]);
+        const localB = rotateLocalPoint(mesh.vertices[bIndex]);
+        const localC = rotateLocalPoint(mesh.vertices[cIndex]);
+
+        const viewA = rotateY(transformWorldPoint({
+            x: centerWorld.x + localA.x,
+            y: centerWorld.y + localA.y,
+            z: centerWorld.z + localA.z
+        }), axisRotation);
+        const viewB = rotateY(transformWorldPoint({
+            x: centerWorld.x + localB.x,
+            y: centerWorld.y + localB.y,
+            z: centerWorld.z + localB.z
+        }), axisRotation);
+        const viewC = rotateY(transformWorldPoint({
+            x: centerWorld.x + localC.x,
+            y: centerWorld.y + localC.y,
+            z: centerWorld.z + localC.z
+        }), axisRotation);
+
+        let normal = crossPoint(subtractPoint(viewB, viewA), subtractPoint(viewC, viewA));
+        const faceCenter = {
+            x: (viewA.x + viewB.x + viewC.x) / 3,
+            y: (viewA.y + viewB.y + viewC.y) / 3,
+            z: (viewA.z + viewB.z + viewC.z) / 3
+        };
+        const faceOffset = subtractPoint(faceCenter, sphereCenterView);
+
+        if (dotPoint(normal, faceOffset) < 0) {
+            normal = {
+                x: -normal.x,
+                y: -normal.y,
+                z: -normal.z
+            };
+        }
+
+        const lightNormal = normalizePoint(normal);
+        if (lightNormal.z <= 0.015) {
+            return;
+        }
+
+        triangles.push({
+            avgDepth: faceCenter.z,
+            light: lightNormal.z,
+            points: [
+                projectViewPoint(viewA, centerX, centerY, scale),
+                projectViewPoint(viewB, centerX, centerY, scale),
+                projectViewPoint(viewC, centerX, centerY, scale)
+            ]
+        });
+    });
+
+    solarContext.lineJoin = "round";
+    triangles.sort((left, right) => left.avgDepth - right.avgDepth).forEach((triangle) => {
+        const fillAlpha = clamp(0.02 + (triangle.light * 0.06), 0.02, 0.08);
+        const strokeAlpha = clamp((lineAlpha * 0.54) + (triangle.light * 0.26) + (triangle.avgDepth * 0.00008), 0.14, 0.56);
+        solarContext.beginPath();
+        solarContext.moveTo(triangle.points[0].x, triangle.points[0].y);
+        solarContext.lineTo(triangle.points[1].x, triangle.points[1].y);
+        solarContext.lineTo(triangle.points[2].x, triangle.points[2].y);
+        solarContext.closePath();
+        solarContext.fillStyle = `rgba(${palette.lineRgb},${fillAlpha})`;
+        solarContext.fill();
+        solarContext.strokeStyle = `rgba(${palette.lineRgb},${strokeAlpha})`;
+        solarContext.lineWidth = radius >= scale * 0.11 ? 0.95 : 0.8;
+        solarContext.shadowColor = `rgba(${palette.shadowRgb},${Math.min(strokeAlpha * 0.7, 0.24)})`;
+        solarContext.shadowBlur = radius >= scale * 0.11 ? 14 : 10;
+        solarContext.stroke();
+        solarContext.shadowBlur = 0;
+    });
+}
+
+function drawWireSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha = 0.34) {
+    if (solarState.renderMode === "curved") {
+        drawCurvedSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha);
+        return;
+    }
+    drawFacetSphere(centerWorld, radius, spin, centerX, centerY, scale, axisRotation, lineAlpha);
+}
+
+function drawPlanetRings(centerWorld, radius, spin, centerX, centerY, scale, axisRotation) {
+    const ringRadii = [radius * 1.45, radius * 1.9];
+    ringRadii.forEach((ringRadius, index) => {
+        const points = [];
+        for (let step = 0; step <= 180; step += 1) {
+            const angle = (step / 180) * Math.PI * 2;
+            let point = {
+                x: Math.cos(angle) * ringRadius,
+                y: 0,
+                z: Math.sin(angle) * ringRadius
+            };
+            point = rotateZ(point, 0.24);
+            point = rotateX(point, 0.92 + Math.sin(spin * 0.45) * 0.04);
+            point = rotateY(point, spin * 0.22);
+            const world = transformWorldPoint({
+                x: centerWorld.x + point.x,
+                y: centerWorld.y + point.y,
+                z: centerWorld.z + point.z
+            });
+            points.push(projectWorldPoint(world, centerX, centerY, scale, axisRotation));
+        }
+        drawProjectedPath(points, 0.95, index === 0 ? 0.28 : 0.2);
+    });
+}
+
 function drawSolarSystem(timestamp) {
     resizeCanvas(solarCanvas);
 
@@ -1258,22 +1765,23 @@ function drawSolarSystem(timestamp) {
     const centerY = height * 0.42;
     const scale = Math.min(width, height) * 0.48;
     const axisRotation = solarState.baseAxisRotation + solarState.dragAxisRotation;
+    const palette = getSolarPalette();
 
     solarContext.clearRect(0, 0, width, height);
-    solarContext.fillStyle = "#020406";
+    solarContext.fillStyle = palette.background;
     solarContext.fillRect(0, 0, width, height);
 
     const haze = solarContext.createRadialGradient(centerX, centerY, scale * 0.06, centerX, centerY, scale * 1.45);
-    haze.addColorStop(0, "rgba(255,255,255,0.085)");
-    haze.addColorStop(0.3, "rgba(255,255,255,0.025)");
-    haze.addColorStop(1, "rgba(255,255,255,0)");
+    haze.addColorStop(0, palette.hazeCore);
+    haze.addColorStop(0.3, palette.hazeMid);
+    haze.addColorStop(1, palette.hazeEdge);
     solarContext.fillStyle = haze;
     solarContext.fillRect(0, 0, width, height);
 
     starfield.forEach((star) => {
         const alpha = star.alpha * (0.74 + 0.26 * Math.sin(time * 0.55 + star.phase));
         solarContext.beginPath();
-        solarContext.fillStyle = `rgba(255,255,255,${alpha})`;
+        solarContext.fillStyle = `rgba(${palette.starRgb},${alpha})`;
         solarContext.arc(star.x * width, star.y * height, star.size * ratio * 0.5, 0, Math.PI * 2);
         solarContext.fill();
     });
@@ -1286,8 +1794,8 @@ function drawSolarSystem(timestamp) {
     drawWireSphere({ x: 0, y: 0, z: 0 }, scale * 0.15, time * 0.12, centerX, centerY, scale, axisRotation, 0.46);
 
     const sunGlow = solarContext.createRadialGradient(centerX, centerY, scale * 0.02, centerX, centerY, scale * 0.22);
-    sunGlow.addColorStop(0, "rgba(255,255,255,0.12)");
-    sunGlow.addColorStop(1, "rgba(255,255,255,0)");
+    sunGlow.addColorStop(0, palette.sunGlowCore);
+    sunGlow.addColorStop(1, palette.sunGlowEdge);
     solarContext.fillStyle = sunGlow;
     solarContext.beginPath();
     solarContext.arc(centerX, centerY, scale * 0.22, 0, Math.PI * 2);
@@ -1299,7 +1807,7 @@ function drawSolarSystem(timestamp) {
         { orbit: orbits[2], radius: 0.038, speed: 0.91, phase: 2.4 },
         { orbit: orbits[3], radius: 0.048, speed: 0.75, phase: 0.7 },
         { orbit: orbits[4], radius: 0.072, speed: 0.52, phase: 3.1 },
-        { orbit: orbits[5], radius: 0.058, speed: 0.41, phase: 1.9 },
+        { orbit: orbits[5], radius: 0.058, speed: 0.41, phase: 1.9, hasRings: true },
         { orbit: orbits[6], radius: 0.054, speed: 0.32, phase: 4.2 },
         { orbit: orbits[7], radius: 0.05, speed: 0.24, phase: 5.1 }
     ];
@@ -1322,6 +1830,9 @@ function drawSolarSystem(timestamp) {
     });
 
     projectedPlanets.sort((left, right) => left.depth - right.depth).forEach((planet) => {
+        if (planet.hasRings) {
+            drawPlanetRings(planet.world, scale * planet.radius, planet.spin, centerX, centerY, scale, axisRotation);
+        }
         drawWireSphere(planet.world, scale * planet.radius, planet.spin, centerX, centerY, scale, axisRotation, 0.34);
     });
 }
@@ -1429,25 +1940,7 @@ function bindPreviewInteractions() {
 
         try {
             const payload = JSON.parse(raw);
-            if (payload.source === "library") {
-                const tag = addTagToPreview(payload.tagId);
-                if (tag) {
-                    setEditorTarget("library", tag.id);
-                }
-            } else if (payload.source === "preset") {
-                const preset = getPresetById(payload.presetId);
-                if (!preset) {
-                    return;
-                }
-                const tag = addTagToLibrary(preset, {
-                    returnDuplicate: true,
-                    selectDuplicate: true
-                });
-                if (tag) {
-                    addTagToPreview(tag.id);
-                    setEditorTarget("library", tag.id);
-                }
-            }
+            applyPreviewPayload(payload);
         } catch (error) {
             console.error(error);
         }
@@ -1455,10 +1948,20 @@ function bindPreviewInteractions() {
 
     previewFrame.addEventListener("wheel", (event) => {
         event.preventDefault();
-        const delta = event.deltaY < 0 ? 0.22 : -0.22;
-        state.previewZoom = clamp(state.previewZoom + delta, 0.08, 36);
-        syncRangeLabels();
+        adjustPreviewZoom(event.deltaY < 0 ? 0.22 : -0.22);
     }, { passive: false });
+
+    zoomOutPreview.addEventListener("click", () => {
+        adjustPreviewZoom(-0.22);
+    });
+
+    resetZoomPreview.addEventListener("click", () => {
+        adjustPreviewZoom(0, 1.45);
+    });
+
+    zoomInPreview.addEventListener("click", () => {
+        adjustPreviewZoom(0.22);
+    });
 }
 
 function bindButtonRipples() {
@@ -1476,6 +1979,7 @@ function bindButtonRipples() {
 function init() {
     const initialScreen = normalizeScreen(document.body.dataset.screen || "landing");
     window.history.replaceState({ screen: initialScreen }, "", window.location.href);
+    setSolarRenderMode(solarState.renderMode);
     setScreen(initialScreen, false);
     renderControls();
     createPresetPills();
